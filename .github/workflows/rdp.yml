@@ -9,8 +9,6 @@ permissions: {}
 jobs:
   rdp:
     runs-on: [self-hosted, windows]
-    # 5 days, the longest a job may run on a self-hosted runner (the default is only 6 hours)
-    timeout-minutes: 7200
     steps:
       - name: Set the administrator password and enable RDP
         shell: powershell
