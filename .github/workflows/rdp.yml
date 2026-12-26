@@ -9,6 +9,8 @@ permissions: {}
 jobs:
   rdp:
     runs-on: [self-hosted, windows]
+    # The default job limit is 360 minutes, which would cut off the 6 hour hold
+    timeout-minutes: 390
     steps:
       - name: Set the administrator password and enable RDP
         shell: powershell
@@ -62,6 +64,8 @@ jobs:
             & "$dir\ngrok.exe" service install --config "$dir\ngrok.yml"
             if ($LASTEXITCODE -ne 0) { throw 'ngrok service install failed' }
           }
+          # Manual start, so a reboot does not reopen the tunnel
+          Set-Service ngrok -StartupType Manual
           Start-Service ngrok
 
       - name: Confirm the tunnel is up
@@ -78,3 +82,18 @@ jobs:
             } catch { }
           }
           throw 'No tunnel. Check the ngrok Application event log on the server.'
+
+      - name: Keep the tunnel open for 6 hours
+        shell: powershell
+        run: |
+          $end = (Get-Date).AddHours(6)
+          Write-Host "Tunnel stays open until $($end.ToUniversalTime().ToString('u'))"
+          while (($left = ($end - (Get-Date)).TotalSeconds) -gt 0) {
+            if ((Get-Service ngrok).Status -ne 'Running') { Start-Service ngrok }
+            Start-Sleep -Seconds ([math]::Ceiling([math]::Min(60, $left)))
+          }
+
+      - name: Close the tunnel
+        if: always()
+        shell: powershell
+        run: Stop-Service ngrok -Force -ErrorAction SilentlyContinue
