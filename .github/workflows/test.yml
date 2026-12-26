@@ -23,8 +23,8 @@ jobs:
         shell: powershell
         run: |
           $broken = "$env:RUNNER_TEMP\broken.yml"
-          (Get-Content .github\workflows\rdp.yml) -replace 'AddHours\(6\)', 'AddHours(5)' | Set-Content $broken
+          (Get-Content .github\workflows\rdp.yml) -replace 'while \(\$true\)', 'while ($false)' | Set-Content $broken
           powershell -NoProfile -File .\Test-RdpWorkflow.ps1 -Workflow $broken
-          if ($LASTEXITCODE -eq 0) { Write-Host 'The test missed a 5 hour loop'; exit 1 }
+          if ($LASTEXITCODE -eq 0) { Write-Host 'The test missed a loop that ends at once'; exit 1 }
           Write-Host 'The broken copy was rejected, as expected'
           exit 0
