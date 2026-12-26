@@ -1,0 +1,80 @@
+name: Enable RDP over ngrok
+
+# Manual runs only. Never add push or pull_request triggers to a self-hosted runner.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rdp:
+    runs-on: [self-hosted, windows]
+    steps:
+      - name: Set the administrator password and enable RDP
+        shell: powershell
+        env:
+          RDP_USERNAME: ${{ secrets.RDP_USERNAME }}
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:RDP_USERNAME -or -not $env:RDP_PASSWORD) { throw 'RDP secrets are missing' }
+          $password = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
+          Set-LocalUser -Name $env:RDP_USERNAME -Password $password
+          Enable-LocalUser -Name $env:RDP_USERNAME
+          $ts = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
+          Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value 0
+          Set-ItemProperty -Path "$ts\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+
+      - name: Install ngrok and start it as a service
+        shell: powershell
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:NGROK_AUTHTOKEN) { throw 'NGROK_AUTHTOKEN is missing' }
+          $dir = 'C:\ngrok'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          # The config holds the authtoken, so only SYSTEM and Administrators may read it
+          icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+
+          if (Get-Service ngrok -ErrorAction SilentlyContinue) {
+            Stop-Service ngrok -Force
+          }
+          Invoke-WebRequest -UseBasicParsing -OutFile "$dir\ngrok.zip" `
+            -Uri 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip'
+          Expand-Archive "$dir\ngrok.zip" -DestinationPath $dir -Force
+
+          @(
+            'version: 3'
+            'agent:'
+            "  authtoken: $env:NGROK_AUTHTOKEN"
+            'endpoints:'
+            '  - name: rdp'
+            '    url: tcp://'
+            '    upstream:'
+            '      url: 3389'
+          ) | Set-Content -Path "$dir\ngrok.yml" -Encoding ascii
+
+          & "$dir\ngrok.exe" config check --config "$dir\ngrok.yml"
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid ngrok config' }
+          if (-not (Get-Service ngrok -ErrorAction SilentlyContinue)) {
+            & "$dir\ngrok.exe" service install --config "$dir\ngrok.yml"
+            if ($LASTEXITCODE -ne 0) { throw 'ngrok service install failed' }
+          }
+          Start-Service ngrok
+
+      - name: Confirm the tunnel is up
+        shell: powershell
+        run: |
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $api = Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels'
+              if ($api.tunnels.Count -gt 0) {
+                Write-Host 'Tunnel is up. Find its address in the ngrok dashboard under Endpoints.'
+                exit 0
+              }
+            } catch { }
+          }
+          throw 'No tunnel. Check the ngrok Application event log on the server.'
