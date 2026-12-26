@@ -1,6 +1,6 @@
 # Simulation test for .github/workflows/rdp.yml.
 # Each step's script runs against fake Windows commands and a fake clock:
-# nothing on the machine changes, no tunnel opens, and 6 hours take seconds.
+# nothing on the machine changes, no tunnel opens, and days of waiting take seconds.
 param([string]$Workflow = "$PSScriptRoot\.github\workflows\rdp.yml")
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +33,7 @@ function Reset-Machine {
         Users = @{ Administrator = $true }; Admins = @('Administrator'); Password = @{}; Enabled = @()
         Registry = @{}; Firewall = @(); Installed = $false; Status = 'Stopped'; Startup = 'Automatic'
         Installs = 0; Stops = 0; Starts = 0; Config = @(); ConfigValid = $true; TunnelUp = $true
-        Now = [datetime]'2027-01-01T00:00:00'; Sleeps = @(); Output = @(); DropServiceAfter = 0
+        Now = [datetime]'2027-01-01T00:00:00'; Sleeps = @(); Output = @(); DropServiceAfter = 0; CancelAfter = 0
     }
     $env:RDP_USERNAME = 'Administrator'
     $env:RDP_PASSWORD = 'Fake-Test-Value-1!'
@@ -76,7 +76,7 @@ function Get-Date { $m.Now }
 function Start-Sleep { [CmdletBinding()] param([double]$Seconds)
     $m.Sleeps += $Seconds; $m.Now = $m.Now.AddSeconds($Seconds)
     if ($m.Sleeps.Count -eq $m.DropServiceAfter) { $m.Status = 'Stopped' }
-    if ($m.Sleeps.Count -gt 2000) { throw 'The loop does not end' } }
+    if ($m.Sleeps.Count -eq $m.CancelAfter) { throw 'run cancelled' } }
 function Write-Host { $m.Output += ($args -join ' ') }
 
 function Invoke-Step($title) {
@@ -104,14 +104,14 @@ function Test($title, [scriptblock]$body) {
 $account = 'Set the administrator password and enable RDP'
 $install = 'Install ngrok and start it as a service'
 $confirm = 'Confirm the tunnel is up'
-$hold = 'Keep the tunnel open for 6 hours'
+$hold = 'Keep the tunnel open until the job ends'
 $close = 'Close the tunnel'
 
-Test 'Workflow is manual only and allows more than 6 hours' {
+Test 'Workflow is manual only and sets no time limit' {
     $text = $lines -join "`n"
     Assert ($text -match '(?m)^  workflow_dispatch:') 'Manual trigger is missing'
     Assert ($text -notmatch '(?m)^  (push|pull_request|pull_request_target|schedule):') 'Has an automatic trigger'
-    Assert ($text -match 'timeout-minutes: (\d+)' -and [int]$Matches[1] -gt 360) 'Job timeout is too short'
+    Assert ($text -notmatch 'timeout-minutes') 'A time limit is hard-coded'
 }
 Test 'Steps are in the right order and the tunnel is always closed' {
     Assert ((@($steps.Keys) -join '|') -eq (@($account, $install, $confirm, $hold, $close) -join '|')) 'Unexpected steps or order'
@@ -169,18 +169,15 @@ Test 'A tunnel that never comes up fails after 15 tries' {
     Assert-Throws { Invoke-Step $confirm } 'No tunnel'
     Assert ($m.Sleeps.Count -eq 15) "Tried $($m.Sleeps.Count) times"
 }
-Test 'The loop holds for exactly 6 hours' {
-    $m.Installed = $true; $m.Status = 'Running'; $start = $m.Now
-    Invoke-Step $hold
-    $seconds = ($m.Now - $start).TotalSeconds
-    Assert ($seconds -eq 21600) "Held for $seconds seconds"
-    Assert (($m.Sleeps | Measure-Object -Maximum).Maximum -le 60) 'Checks are more than 60 seconds apart'
+Test 'The loop does not end on its own' {
+    $m.Installed = $true; $m.Status = 'Running'; $m.CancelAfter = 7200; $start = $m.Now
+    Assert-Throws { Invoke-Step $hold } 'run cancelled'
+    Assert (($m.Now - $start).TotalDays -eq 5) "Ran for $(($m.Now - $start).TotalDays) days"
 }
-Test 'The loop restarts a stopped service and still ends on time' {
-    $m.Installed = $true; $m.Status = 'Running'; $m.DropServiceAfter = 100; $start = $m.Now
-    Invoke-Step $hold
+Test 'The loop restarts a stopped service' {
+    $m.Installed = $true; $m.Status = 'Running'; $m.DropServiceAfter = 100; $m.CancelAfter = 200
+    Assert-Throws { Invoke-Step $hold } 'run cancelled'
     Assert ($m.Starts -eq 1 -and $m.Status -eq 'Running') 'Service not restarted'
-    Assert (($m.Now - $start).TotalSeconds -eq 21600) 'Wrong duration'
 }
 Test 'Closing stops the tunnel' {
     $m.Installed = $true; $m.Status = 'Running'
