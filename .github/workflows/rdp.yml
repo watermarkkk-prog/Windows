@@ -9,8 +9,8 @@ permissions: {}
 jobs:
   rdp:
     runs-on: [self-hosted, windows]
-    # The default job limit is 360 minutes, which would cut off the 6 hour hold
-    timeout-minutes: 390
+    # 5 days, the longest a job may run on a self-hosted runner (the default is only 6 hours)
+    timeout-minutes: 7200
     steps:
       - name: Set the administrator password and enable RDP
         shell: powershell
@@ -91,14 +91,13 @@ jobs:
           }
           throw 'No tunnel. Check the ngrok Application event log on the server.'
 
-      - name: Keep the tunnel open for 6 hours
+      - name: Keep the tunnel open until the job ends
         shell: powershell
         run: |
-          $end = (Get-Date).AddHours(6)
-          Write-Host "Tunnel stays open until $($end.ToUniversalTime().ToString('u'))"
-          while (($left = ($end - (Get-Date)).TotalSeconds) -gt 0) {
+          Write-Host 'Tunnel stays open until the run is cancelled or reaches the job limit'
+          while ($true) {
             if ((Get-Service ngrok).Status -ne 'Running') { Start-Service ngrok }
-            Start-Sleep -Seconds ([math]::Ceiling([math]::Min(60, $left)))
+            Start-Sleep -Seconds 60
           }
 
       - name: Close the tunnel
