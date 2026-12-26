@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   rdp:
-    runs-on: [self-hosted, windows]
+    runs-on: windows-latest
     steps:
       - name: Set the administrator password and enable RDP
         shell: powershell
