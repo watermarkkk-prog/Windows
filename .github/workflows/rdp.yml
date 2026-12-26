@@ -21,8 +21,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if (-not $env:RDP_USERNAME -or -not $env:RDP_PASSWORD) { throw 'RDP secrets are missing' }
           $password = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
-          Set-LocalUser -Name $env:RDP_USERNAME -Password $password
+          if (Get-LocalUser -Name $env:RDP_USERNAME -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name $env:RDP_USERNAME -Password $password
+          } else {
+            New-LocalUser -Name $env:RDP_USERNAME -Password $password -AccountNeverExpires | Out-Null
+          }
           Enable-LocalUser -Name $env:RDP_USERNAME
+          # Full administrator rights (S-1-5-32-544 is the local Administrators group)
+          try {
+            Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $env:RDP_USERNAME
+          } catch [Microsoft.PowerShell.Commands.MemberExistsException] { }
           $ts = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
           Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value 0
           Set-ItemProperty -Path "$ts\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1
